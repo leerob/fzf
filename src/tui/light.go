@@ -439,6 +439,12 @@ func (r *LightRenderer) escSequence(sz *int) Event {
 	case 127:
 		return Event{AltBackspace, 0, nil}
 	case '[', 'O':
+		// Try Kitty keyboard protocol CSI u sequences first: ESC [ <params> u
+		if r.buffer[1] == '[' {
+			if ev, ok := r.parseCsiU(sz); ok {
+				return ev
+			}
+		}
 		if len(r.buffer) < 3 {
 			return Event{Invalid, 0, nil}
 		}
@@ -868,6 +874,238 @@ func (r *LightRenderer) escSequence(sz *int) Event {
 	return Event{Invalid, 0, nil}
 }
 
+// parseCsiU attempts to parse a Kitty keyboard protocol CSI u sequence.
+// Format: ESC [ keycode [: shifted [: base]] [; modifiers [: event_type]] u
+// Returns the parsed event and true if successful.
+func (r *LightRenderer) parseCsiU(sz *int) (Event, bool) {
+	if len(r.buffer) < 4 {
+		return Event{}, false
+	}
+
+	end := -1
+	for i := 2; i < len(r.buffer); i++ {
+		b := r.buffer[i]
+		if b == 'u' {
+			end = i
+			break
+		}
+		if b != ';' && b != ':' && (b < '0' || b > '9') {
+			return Event{}, false
+		}
+	}
+	if end == -1 {
+		return Event{}, false
+	}
+
+	*sz = end + 1
+
+	params := string(r.buffer[2:end])
+	parts := strings.SplitN(params, ";", 3)
+
+	keyFields := strings.SplitN(parts[0], ":", 3)
+	keycode, err := strconv.Atoi(keyFields[0])
+	if err != nil || keycode == 0 {
+		return Event{Invalid, 0, nil}, true
+	}
+
+	modifiers := 0
+	if len(parts) > 1 {
+		modFields := strings.SplitN(parts[1], ":", 2)
+		m, err := strconv.Atoi(modFields[0])
+		if err != nil {
+			return Event{Invalid, 0, nil}, true
+		}
+		modifiers = m - 1
+
+		if len(modFields) > 1 {
+			evType, _ := strconv.Atoi(modFields[1])
+			if evType == 3 {
+				return Event{Invalid, 0, nil}, true
+			}
+		}
+	}
+
+	shift := modifiers&1 != 0
+	alt := modifiers&2 != 0
+	ctrl := modifiers&4 != 0
+
+	return r.csiUToEvent(keycode, ctrl, alt, shift), true
+}
+
+// csiUToEvent maps a Kitty CSI u key code and modifiers to an fzf Event.
+func (r *LightRenderer) csiUToEvent(keycode int, ctrl, alt, shift bool) Event {
+	switch keycode {
+	case 127: // Backspace
+		switch {
+		case ctrl && alt:
+			return Event{CtrlAltBackspace, 0, nil}
+		case ctrl:
+			return Event{CtrlBackspace, 0, nil}
+		case alt:
+			return Event{AltBackspace, 0, nil}
+		default:
+			return Event{Backspace, 0, nil}
+		}
+
+	case 13: // Enter
+		return Event{Enter, 0, nil}
+
+	case 9: // Tab
+		if shift {
+			return Event{ShiftTab, 0, nil}
+		}
+		return Event{Tab, 0, nil}
+
+	case 27: // Escape
+		return Event{Esc, 0, nil}
+
+	case 32: // Space
+		switch {
+		case ctrl:
+			return Event{CtrlSpace, 0, nil}
+		case alt:
+			return AltKey(' ')
+		default:
+			return Key(' ')
+		}
+	}
+
+	// Kitty functional key codepoints (private use area)
+	switch keycode {
+	case 57348: // Insert
+		return Event{Insert, 0, nil}
+	case 57349: // Delete
+		return csiUModEvent(ctrl, alt, shift,
+			Delete, ShiftDelete, AltDelete, CtrlDelete,
+			AltShiftDelete, CtrlAltDelete, CtrlShiftDelete, CtrlAltShiftDelete)
+	case 57350: // Left
+		return csiUModEvent(ctrl, alt, shift,
+			Left, ShiftLeft, AltLeft, CtrlLeft,
+			AltShiftLeft, CtrlAltLeft, CtrlShiftLeft, CtrlAltShiftLeft)
+	case 57351: // Right
+		return csiUModEvent(ctrl, alt, shift,
+			Right, ShiftRight, AltRight, CtrlRight,
+			AltShiftRight, CtrlAltRight, CtrlShiftRight, CtrlAltShiftRight)
+	case 57352: // Up
+		return csiUModEvent(ctrl, alt, shift,
+			Up, ShiftUp, AltUp, CtrlUp,
+			AltShiftUp, CtrlAltUp, CtrlShiftUp, CtrlAltShiftUp)
+	case 57353: // Down
+		return csiUModEvent(ctrl, alt, shift,
+			Down, ShiftDown, AltDown, CtrlDown,
+			AltShiftDown, CtrlAltDown, CtrlShiftDown, CtrlAltShiftDown)
+	case 57354: // Page Up
+		return csiUModEvent(ctrl, alt, shift,
+			PageUp, ShiftPageUp, AltPageUp, CtrlPageUp,
+			AltShiftPageUp, CtrlAltPageUp, CtrlShiftPageUp, CtrlAltShiftPageUp)
+	case 57355: // Page Down
+		return csiUModEvent(ctrl, alt, shift,
+			PageDown, ShiftPageDown, AltPageDown, CtrlPageDown,
+			AltShiftPageDown, CtrlAltPageDown, CtrlShiftPageDown, CtrlAltShiftPageDown)
+	case 57356: // Home
+		return csiUModEvent(ctrl, alt, shift,
+			Home, ShiftHome, AltHome, CtrlHome,
+			AltShiftHome, CtrlAltHome, CtrlShiftHome, CtrlAltShiftHome)
+	case 57357: // End
+		return csiUModEvent(ctrl, alt, shift,
+			End, ShiftEnd, AltEnd, CtrlEnd,
+			AltShiftEnd, CtrlAltEnd, CtrlShiftEnd, CtrlAltShiftEnd)
+	}
+
+	// F1-F12 (Kitty codepoints 57364-57375)
+	if keycode >= 57364 && keycode <= 57375 {
+		return Event{EventType(F1.Int() + keycode - 57364), 0, nil}
+	}
+
+	// Regular printable ASCII characters
+	if keycode >= 'a' && keycode <= 'z' {
+		ch := rune(keycode)
+		switch {
+		case ctrl && alt:
+			return CtrlAltKey(ch)
+		case ctrl:
+			return EventType(CtrlA.Int() + int(ch) - 'a').AsEvent()
+		case alt:
+			return AltKey(ch)
+		default:
+			return Key(ch)
+		}
+	}
+
+	if keycode >= 'A' && keycode <= 'Z' {
+		ch := rune(keycode)
+		lower := rune(keycode - 'A' + 'a')
+		switch {
+		case ctrl && alt:
+			return CtrlAltKey(lower)
+		case ctrl:
+			return EventType(CtrlA.Int() + int(lower) - 'a').AsEvent()
+		case alt:
+			return AltKey(ch)
+		default:
+			return Key(ch)
+		}
+	}
+
+	if keycode >= '0' && keycode <= '9' || (keycode >= 33 && keycode <= 126) {
+		ch := rune(keycode)
+		switch {
+		case ctrl && alt:
+			return CtrlAltKey(ch)
+		case ctrl:
+			switch ch {
+			case '\\':
+				return Event{CtrlBackSlash, 0, nil}
+			case ']':
+				return Event{CtrlRightBracket, 0, nil}
+			case '^':
+				return Event{CtrlCaret, 0, nil}
+			case '/':
+				return Event{CtrlSlash, 0, nil}
+			}
+			return Key(ch)
+		case alt:
+			return AltKey(ch)
+		default:
+			return Key(ch)
+		}
+	}
+
+	// Unicode codepoints above ASCII
+	if keycode > 127 && keycode < 57344 {
+		ch := rune(keycode)
+		if alt {
+			return AltKey(ch)
+		}
+		return Key(ch)
+	}
+
+	return Event{Invalid, 0, nil}
+}
+
+// csiUModEvent selects an event based on Ctrl/Alt/Shift modifier flags.
+func csiUModEvent(ctrl, alt, shift bool,
+	none, s, a, c, sa, ca, cs, cas EventType) Event {
+	switch {
+	case ctrl && alt && shift:
+		return Event{cas, 0, nil}
+	case ctrl && shift:
+		return Event{cs, 0, nil}
+	case ctrl && alt:
+		return Event{ca, 0, nil}
+	case alt && shift:
+		return Event{sa, 0, nil}
+	case ctrl:
+		return Event{c, 0, nil}
+	case alt:
+		return Event{a, 0, nil}
+	case shift:
+		return Event{s, 0, nil}
+	default:
+		return Event{none, 0, nil}
+	}
+}
+
 // https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Mouse-Tracking
 func (r *LightRenderer) mouseSequence(sz *int) Event {
 	// "\e[<0;0;0M"
@@ -972,6 +1210,7 @@ func (r *LightRenderer) enableModes() {
 		r.csi("?1006h")
 	}
 	r.csi("?2004h") // Enable bracketed paste mode
+	r.csi(">1u")    // Push Kitty keyboard protocol mode 1 (disambiguate)
 }
 
 func (r *LightRenderer) disableMouse() {
@@ -985,6 +1224,7 @@ func (r *LightRenderer) disableMouse() {
 func (r *LightRenderer) disableModes() {
 	r.disableMouse()
 	r.csi("?2004l")
+	r.csi("<u") // Pop Kitty keyboard protocol
 }
 
 func (r *LightRenderer) Resume(clear bool, sigcont bool) {

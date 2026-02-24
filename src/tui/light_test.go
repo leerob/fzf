@@ -349,4 +349,91 @@ func TestLightRenderer(t *testing.T) {
 	assertEscSequence("\x1b[13~", "f3")
 	assertEscSequence("\x1b[14~", "f4")
 
+	// Kitty keyboard protocol (CSI u sequences)
+	// Backspace variants
+	assertEscSequence("\x1b[127u", "backspace")
+	assertEscSequence("\x1b[127;2u", "backspace")         // shift+backspace
+	assertEscSequence("\x1b[127;3u", "alt-backspace")     // alt+backspace
+	assertEscSequence("\x1b[127;5u", "ctrl-backspace")    // ctrl+backspace
+	assertEscSequence("\x1b[127;7u", "ctrl-alt-backspace") // ctrl+alt+backspace
+
+	// Enter
+	assertEscSequence("\x1b[13u", "enter")
+	assertEscSequence("\x1b[13;5u", "enter") // ctrl+enter (mapped to enter)
+
+	// Tab
+	assertEscSequence("\x1b[9u", "tab")
+	assertEscSequence("\x1b[9;2u", "shift-tab") // shift+tab
+
+	// Escape
+	assertEscSequence("\x1b[27u", "esc")
+
+	// Space
+	assertEscSequence("\x1b[32u", "space")
+	assertEscSequence("\x1b[32;5u", "ctrl-space")
+	assertEscSequence("\x1b[32;3u", "alt- ")
+
+	// Letters with modifiers (CSI u Kitty format)
+	assertEscSequence("\x1b[97;5u", "ctrl-a")  // ctrl+a
+	assertEscSequence("\x1b[104;5u", "ctrl-h") // ctrl+h (distinct from ctrl-backspace)
+	assertEscSequence("\x1b[105;5u", "tab")    // ctrl+i → Tab (same position)
+	assertEscSequence("\x1b[109;5u", "enter")  // ctrl+m → Enter (same position)
+	assertEscSequence("\x1b[122;5u", "ctrl-z") // ctrl+z
+	assertEscSequence("\x1b[97;3u", "alt-a")   // alt+a
+	assertEscSequence("\x1b[97;7u", "ctrl-alt-a") // ctrl+alt+a
+
+	// Uppercase letters with ctrl
+	assertEscSequence("\x1b[65;5u", "ctrl-a") // ctrl+A → ctrl-a
+
+	// Digits
+	assertEscSequence("\x1b[48u", "0")
+	assertEscSequence("\x1b[57u", "9")
+	assertEscSequence("\x1b[48;3u", "alt-0") // alt+0
+
+	// Ctrl with special characters
+	assertEscSequence("\x1b[92;5u", "ctrl-\\")  // ctrl+backslash
+	assertEscSequence("\x1b[93;5u", "ctrl-]")   // ctrl+]
+	assertEscSequence("\x1b[94;5u", "ctrl-^")   // ctrl+^
+	assertEscSequence("\x1b[47;5u", "ctrl-/")   // ctrl+/
+
+	// Kitty functional key codepoints
+	assertEscSequence("\x1b[57348u", "insert")
+	assertEscSequence("\x1b[57349u", "delete")
+	assertEscSequence("\x1b[57349;5u", "ctrl-delete")
+	assertEscSequence("\x1b[57349;3u", "alt-delete")
+	assertEscSequence("\x1b[57349;7u", "ctrl-alt-delete")
+	assertEscSequence("\x1b[57349;2u", "shift-delete")
+	assertEscSequence("\x1b[57349;6u", "ctrl-shift-delete")
+	assertEscSequence("\x1b[57349;8u", "ctrl-alt-shift-delete")
+
+	assertEscSequence("\x1b[57350u", "left")
+	assertEscSequence("\x1b[57350;5u", "ctrl-left")
+	assertEscSequence("\x1b[57351u", "right")
+	assertEscSequence("\x1b[57351;5u", "ctrl-right")
+	assertEscSequence("\x1b[57352u", "up")
+	assertEscSequence("\x1b[57352;5u", "ctrl-up")
+	assertEscSequence("\x1b[57353u", "down")
+	assertEscSequence("\x1b[57353;5u", "ctrl-down")
+
+	assertEscSequence("\x1b[57354u", "page-up")
+	assertEscSequence("\x1b[57354;5u", "ctrl-page-up")
+	assertEscSequence("\x1b[57355u", "page-down")
+	assertEscSequence("\x1b[57355;5u", "ctrl-page-down")
+	assertEscSequence("\x1b[57356u", "home")
+	assertEscSequence("\x1b[57356;5u", "ctrl-home")
+	assertEscSequence("\x1b[57357u", "end")
+	assertEscSequence("\x1b[57357;5u", "ctrl-end")
+
+	// F1-F12 Kitty codepoints
+	assertEscSequence("\x1b[57364u", "f1")
+	assertEscSequence("\x1b[57375u", "f12")
+
+	// CSI u with colon-separated sub-fields (shifted key, base layout key)
+	assertEscSequence("\x1b[97:65;5u", "ctrl-a") // key=a, shifted=A, ctrl
+
+	// CSI u with event type in modifiers field (key release = 3 → ignored)
+	assertEscSequence("\x1b[97;5:3u", "!Invalid") // key release
+	assertEscSequence("\x1b[97;5:1u", "ctrl-a")   // key press
+	assertEscSequence("\x1b[97;5:2u", "ctrl-a")   // key repeat
+
 }

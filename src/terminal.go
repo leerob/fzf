@@ -824,7 +824,8 @@ func defaultKeymap() map[tui.Event][]*action {
 	add(tui.CtrlE, actEndOfLine)
 	add(tui.CtrlF, actForwardChar)
 	add(tui.Backspace, actBackwardDeleteChar)
-	add(tui.CtrlBackspace, actBackwardDeleteChar)
+	add(tui.CtrlH, actBackwardDeleteChar)
+	add(tui.CtrlBackspace, actBackwardKillWord)
 	add(tui.Tab, actToggleDown)
 	add(tui.ShiftTab, actToggleUp)
 	add(tui.CtrlJ, actDown)
@@ -859,6 +860,7 @@ func defaultKeymap() map[tui.Event][]*action {
 	add(tui.Home, actBeginningOfLine)
 	add(tui.End, actEndOfLine)
 	add(tui.Delete, actDeleteChar)
+	add(tui.CtrlDelete, actKillWord)
 	add(tui.PageUp, actPageUp)
 	add(tui.PageDown, actPageDown)
 
